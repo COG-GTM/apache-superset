@@ -26,9 +26,15 @@ from superset import db
 
 
 def _count_chart_list_queries(client: Any, session: Session, expected_rows: int) -> int:
+    """
+    Request the chart list and return how many SQL statements it ran.
+    """
     statements: list[str] = []
 
     def record(*args: Any) -> None:
+        """
+        Keep the statement text of each executed cursor.
+        """
         statements.append(args[2])
 
     engine = session.get_bind()
@@ -65,6 +71,9 @@ def test_chart_list_query_count_does_not_grow_with_rows(
     db.session.commit()
 
     def add_charts(count: int) -> None:
+        """
+        Add charts on the table and expire the session so nothing is preloaded.
+        """
         db.session.add_all(
             [
                 Slice(
