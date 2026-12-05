@@ -594,8 +594,9 @@ def test_chart_digest_executor_cache_is_per_request(
     app_context: None,
 ) -> None:
     """
-    Test that the executor user is looked up again in every new request and on
-    every digest outside a request, such as in report jobs.
+    Test that the executor user is looked up again in every new request, even when
+    requests share an app context, and on every digest outside a request, such as
+    in report jobs.
     """
     from superset import security_manager
     from superset.models.slice import Slice
@@ -623,11 +624,7 @@ def test_chart_digest_executor_cache_is_per_request(
         patch.object(security_manager, "prefetch_rls_filters", return_value=None),
     ):
         for _ in range(2):
-            with (
-                current_app.app_context(),
-                current_app.test_request_context(),
-                override_user(user),
-            ):
+            with current_app.test_request_context(), override_user(user):
                 get_chart_digest(chart=chart)
                 get_chart_digest(chart=chart)
         assert mock_find_user.call_count == 2

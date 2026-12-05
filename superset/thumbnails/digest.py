@@ -20,7 +20,7 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
-from flask import current_app as app, g, has_request_context
+from flask import current_app as app, has_request_context, request
 
 from superset import security_manager
 from superset.tasks.exceptions import ExecutorNotFoundError
@@ -63,10 +63,13 @@ def _adjust_string_with_rls(
     """
 
     # A list page computes one digest per row, usually for the same executor, so
-    # the executor lookup is cached for the rest of the request. Background jobs
-    # such as reports can outlive their database session, so they look it up again.
+    # the executor lookup is cached in the request's environ, which no other request
+    # shares. Background jobs such as reports can outlive their database session,
+    # so they look it up again.
     executor_users = (
-        g.setdefault("_thumbnail_executor_users", {}) if has_request_context() else {}
+        request.environ.setdefault("superset.thumbnail_executor_users", {})
+        if has_request_context()
+        else {}
     )
     if executor not in executor_users:
         executor_users[executor] = security_manager.find_user(executor)
