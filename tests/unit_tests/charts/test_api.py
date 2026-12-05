@@ -18,6 +18,7 @@
 
 from typing import Any
 
+from pytest_mock import MockerFixture
 from sqlalchemy import event
 from sqlalchemy.orm.session import Session
 
@@ -45,6 +46,7 @@ def test_chart_list_query_count_does_not_grow_with_rows(
     session: Session,
     client: Any,
     full_api_access: None,
+    mocker: MockerFixture,
 ) -> None:
     """
     Test that the chart list does not run extra queries for each listed chart.
@@ -54,7 +56,7 @@ def test_chart_list_query_count_does_not_grow_with_rows(
     from superset.models.core import Database
     from superset.models.slice import Slice
 
-    ChartRestApi.datamodel._session = session
+    mocker.patch.object(ChartRestApi.datamodel, "_session", session)
     Slice.metadata.create_all(session.get_bind())  # pylint: disable=no-member
 
     database = Database(database_name="my_db", sqlalchemy_uri="sqlite://")
