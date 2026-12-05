@@ -587,3 +587,42 @@ def test_chart_digest_looks_up_executor_once_per_request(
     assert len(set(digests)) == 1
     assert other_digest not in digests
     assert [call.args for call in mock_find_user.call_args_list] == [("1",), ("2",)]
+
+
+def test_chart_digest_executor_cache_is_per_request(
+    app_context: None,
+) -> None:
+    """
+    Test that the executor user is looked up again in every new request.
+    """
+    from superset import security_manager
+    from superset.models.slice import Slice
+    from superset.thumbnails.digest import get_chart_digest
+
+    datasource = MagicMock(spec=SqlaTable)
+    datasource.id = 7
+    datasource.is_rls_supported = True
+    datasource.get_sqla_row_level_filters = MagicMock(return_value=["rls"])
+    chart = Slice(id=1, params='{"a": "b"}')
+    chart.table = datasource
+    user = User(id=1, username="1")
+
+    with (
+        patch.dict(
+            current_app.config,
+            {
+                "THUMBNAIL_EXECUTORS": [ExecutorType.CURRENT_USER],
+                "THUMBNAIL_CHART_DIGEST_FUNC": None,
+            },
+        ),
+        patch.object(
+            security_manager, "find_user", return_value=user
+        ) as mock_find_user,
+        patch.object(security_manager, "prefetch_rls_filters", return_value=None),
+    ):
+        for _ in range(2):
+            with current_app.app_context(), override_user(user):
+                get_chart_digest(chart=chart)
+                get_chart_digest(chart=chart)
+
+    assert mock_find_user.call_count == 2
