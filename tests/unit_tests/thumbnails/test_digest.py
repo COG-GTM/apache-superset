@@ -541,3 +541,49 @@ def test_dashboard_digest_prefetches_rls_filters(
         get_dashboard_digest(dashboard=dashboard)
         # Should be called with only the RLS-supporting datasource IDs
         mock_prefetch.assert_called_once_with([10, 20])
+
+
+def test_chart_digest_looks_up_executor_once_per_request(
+    app_context: None,
+) -> None:
+    """
+    Test that listing many charts looks up each executor user only once.
+    """
+    from superset import security_manager
+    from superset.models.slice import Slice
+    from superset.thumbnails.digest import get_chart_digest
+
+    datasource = MagicMock(spec=SqlaTable)
+    datasource.id = 7
+    datasource.is_rls_supported = True
+    datasource.get_sqla_row_level_filters = MagicMock(return_value=["rls"])
+    charts = [Slice(id=chart_id, params='{"a": "b"}') for chart_id in (1, 2, 3)]
+    for chart in charts:
+        chart.table = datasource
+
+    user = User(id=1, username="1")
+    other = User(id=2, username="2")
+
+    with (
+        patch.dict(
+            current_app.config,
+            {
+                "THUMBNAIL_EXECUTORS": [ExecutorType.CURRENT_USER],
+                "THUMBNAIL_CHART_DIGEST_FUNC": None,
+            },
+        ),
+        patch.object(
+            security_manager,
+            "find_user",
+            side_effect=lambda username: {"1": user, "2": other}[username],
+        ) as mock_find_user,
+        patch.object(security_manager, "prefetch_rls_filters", return_value=None),
+    ):
+        with override_user(user):
+            digests = [get_chart_digest(chart=chart) for chart in charts]
+        with override_user(other):
+            other_digest = get_chart_digest(chart=charts[0])
+
+    assert len(set(digests)) == 1
+    assert other_digest not in digests
+    assert [call.args for call in mock_find_user.call_args_list] == [("1",), ("2",)]

@@ -183,7 +183,16 @@ class ChartRestApi(BaseSupersetModelRestApi):
         "tags.type",
         "uuid",
     ]
-    list_select_columns = list_columns + ["changed_by_fk", "changed_on"]
+    # created_on, table.schema and table.database_id are read while serializing
+    # created_on_delta_humanized, datasource_name_text and thumbnail_url; without
+    # them each listed chart lazy-loads them with its own query.
+    list_select_columns = list_columns + [
+        "changed_by_fk",
+        "changed_on",
+        "created_on",
+        "table.schema",
+        "table.database_id",
+    ]
     order_columns = [
         "changed_by.first_name",
         "changed_on_delta_humanized",
@@ -574,8 +583,9 @@ class ChartRestApi(BaseSupersetModelRestApi):
     @safe
     @statsd_metrics
     @event_logger.log_this_with_context(
-        action=lambda self, *args, **kwargs: f"{self.__class__.__name__}"
-        f".cache_screenshot",
+        action=lambda self, *args, **kwargs: (
+            f"{self.__class__.__name__}.cache_screenshot"
+        ),
         log_to_statsd=False,
     )
     def cache_screenshot(self, pk: int, **kwargs: Any) -> WerkzeugResponse:
@@ -876,8 +886,9 @@ class ChartRestApi(BaseSupersetModelRestApi):
     @rison(get_fav_star_ids_schema)
     @statsd_metrics
     @event_logger.log_this_with_context(
-        action=lambda self, *args, **kwargs: f"{self.__class__.__name__}"
-        f".favorite_status",
+        action=lambda self, *args, **kwargs: (
+            f"{self.__class__.__name__}.favorite_status"
+        ),
         log_to_statsd=False,
     )
     def favorite_status(self, **kwargs: Any) -> Response:
@@ -968,8 +979,9 @@ class ChartRestApi(BaseSupersetModelRestApi):
     @safe
     @statsd_metrics
     @event_logger.log_this_with_context(
-        action=lambda self, *args, **kwargs: f"{self.__class__.__name__}"
-        f".remove_favorite",
+        action=lambda self, *args, **kwargs: (
+            f"{self.__class__.__name__}.remove_favorite"
+        ),
         log_to_statsd=False,
     )
     def remove_favorite(self, pk: int) -> Response:
