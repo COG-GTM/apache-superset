@@ -541,3 +541,109 @@ def test_dashboard_digest_prefetches_rls_filters(
         get_dashboard_digest(dashboard=dashboard)
         # Should be called with only the RLS-supporting datasource IDs
         mock_prefetch.assert_called_once_with([10, 20])
+
+
+def test_chart_digest_looks_up_executor_once_per_request(
+    app_context: None,
+) -> None:
+    """
+    Test that listing many charts looks up each executor user only once.
+    """
+    from superset import security_manager
+    from superset.models.slice import Slice
+    from superset.thumbnails.digest import get_chart_digest
+
+    datasource = MagicMock(spec=SqlaTable)
+    datasource.id = 7
+    datasource.is_rls_supported = True
+    datasource.get_sqla_row_level_filters = MagicMock(return_value=["rls"])
+    charts = [Slice(id=chart_id, params='{"a": "b"}') for chart_id in (1, 2, 3)]
+    for chart in charts:
+        chart.table = datasource
+    other_datasource = MagicMock(spec=SqlaTable)
+    other_datasource.id = 8
+    other_datasource.is_rls_supported = True
+    other_datasource.get_sqla_row_level_filters = MagicMock(return_value=["other"])
+    other_chart = Slice(id=4, params='{"a": "b"}')
+    other_chart.table = other_datasource
+
+    user = User(id=1, username="1")
+    other = User(id=2, username="2")
+
+    with (
+        patch.dict(
+            current_app.config,
+            {
+                "THUMBNAIL_EXECUTORS": [ExecutorType.CURRENT_USER],
+                "THUMBNAIL_CHART_DIGEST_FUNC": None,
+            },
+        ),
+        patch.object(
+            security_manager,
+            "find_user",
+            side_effect=lambda username: {"1": user, "2": other}[username],
+        ) as mock_find_user,
+        patch.object(security_manager, "prefetch_rls_filters", return_value=None),
+    ):
+        with current_app.test_request_context():
+            with override_user(user):
+                digests = [get_chart_digest(chart=chart) for chart in charts]
+                other_table_digest = get_chart_digest(chart=other_chart)
+            with override_user(other):
+                other_digest = get_chart_digest(chart=charts[0])
+
+    assert len(set(digests)) == 1
+    assert other_table_digest not in digests
+    other_datasource.get_sqla_row_level_filters.assert_called_once()
+    assert other_digest not in digests
+    assert [call.args for call in mock_find_user.call_args_list] == [("1",), ("2",)]
+
+
+def test_chart_digest_executor_cache_is_per_request(
+    app_context: None,
+) -> None:
+    """
+    Test that the executor user is looked up again in every new request, even when
+    requests share an app context, and on every digest outside a request, such as
+    in report jobs.
+    """
+    from superset import security_manager
+    from superset.models.slice import Slice
+    from superset.thumbnails.digest import get_chart_digest
+
+    datasource = MagicMock(spec=SqlaTable)
+    datasource.id = 7
+    datasource.is_rls_supported = True
+    datasource.get_sqla_row_level_filters = MagicMock(return_value=["rls"])
+    chart = Slice(id=1, params='{"a": "b"}')
+    chart.table = datasource
+    user = User(id=1, username="1")
+
+    with (
+        patch.dict(
+            current_app.config,
+            {
+                "THUMBNAIL_EXECUTORS": [ExecutorType.CURRENT_USER],
+                "THUMBNAIL_CHART_DIGEST_FUNC": None,
+            },
+        ),
+        patch.object(
+            security_manager, "find_user", return_value=user
+        ) as mock_find_user,
+        patch.object(security_manager, "prefetch_rls_filters", return_value=None),
+    ):
+        for _ in range(2):
+            with current_app.test_request_context(), override_user(user):
+                get_chart_digest(chart=chart)
+                get_chart_digest(chart=chart)
+        assert mock_find_user.call_count == 2
+
+        # An earlier test can leave a request context pushed, so the job path is
+        # forced here.
+        with (
+            patch("superset.thumbnails.digest.has_request_context", return_value=False),
+            override_user(user),
+        ):
+            get_chart_digest(chart=chart)
+            get_chart_digest(chart=chart)
+        assert mock_find_user.call_count == 4

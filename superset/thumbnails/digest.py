@@ -20,7 +20,7 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
-from flask import current_app as app
+from flask import current_app as app, has_request_context, request
 
 from superset import security_manager
 from superset.tasks.exceptions import ExecutorNotFoundError
@@ -62,9 +62,19 @@ def _adjust_string_with_rls(
     Add the RLS filters to the unique string based on current executor.
     """
 
+    # A list page computes one digest per row, usually for the same executor, so
+    # the executor lookup is cached in the request's environ, which no other request
+    # shares. Background jobs such as reports can outlive their database session,
+    # so they look it up again.
+    executor_users = (
+        request.environ.setdefault("superset.thumbnail_executor_users", {})
+        if has_request_context()
+        else {}
+    )
+    if executor not in executor_users:
+        executor_users[executor] = security_manager.find_user(executor)
     user = (
-        security_manager.find_user(executor)
-        or security_manager.get_current_guest_user_if_guest()
+        executor_users[executor] or security_manager.get_current_guest_user_if_guest()
     )
 
     if user:
