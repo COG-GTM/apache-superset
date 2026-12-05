@@ -638,7 +638,12 @@ def test_chart_digest_executor_cache_is_per_request(
                 get_chart_digest(chart=chart)
         assert mock_find_user.call_count == 2
 
-        with override_user(user):
+        # An earlier test can leave a request context pushed, so the job path is
+        # forced here.
+        with (
+            patch("superset.thumbnails.digest.has_request_context", return_value=False),
+            override_user(user),
+        ):
             get_chart_digest(chart=chart)
             get_chart_digest(chart=chart)
         assert mock_find_user.call_count == 4
