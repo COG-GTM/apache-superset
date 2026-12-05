@@ -560,6 +560,12 @@ def test_chart_digest_looks_up_executor_once_per_request(
     charts = [Slice(id=chart_id, params='{"a": "b"}') for chart_id in (1, 2, 3)]
     for chart in charts:
         chart.table = datasource
+    other_datasource = MagicMock(spec=SqlaTable)
+    other_datasource.id = 8
+    other_datasource.is_rls_supported = True
+    other_datasource.get_sqla_row_level_filters = MagicMock(return_value=["other"])
+    other_chart = Slice(id=4, params='{"a": "b"}')
+    other_chart.table = other_datasource
 
     user = User(id=1, username="1")
     other = User(id=2, username="2")
@@ -582,10 +588,13 @@ def test_chart_digest_looks_up_executor_once_per_request(
         with current_app.test_request_context():
             with override_user(user):
                 digests = [get_chart_digest(chart=chart) for chart in charts]
+                other_table_digest = get_chart_digest(chart=other_chart)
             with override_user(other):
                 other_digest = get_chart_digest(chart=charts[0])
 
     assert len(set(digests)) == 1
+    assert other_table_digest not in digests
+    other_datasource.get_sqla_row_level_filters.assert_called_once()
     assert other_digest not in digests
     assert [call.args for call in mock_find_user.call_args_list] == [("1",), ("2",)]
 
