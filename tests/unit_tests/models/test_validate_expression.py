@@ -186,6 +186,22 @@ class TestValidateExpression:
         assert "sub-queries" in result["errors"][0]["message"]
         mock_execute.assert_not_called()
 
+    @patch("superset.connectors.sqla.models.SqlaTable._execute_validation_query")
+    def test_validate_expression_rejects_union(self, mock_execute):
+        """Set operations are treated as sub-queries and blocked"""
+        mock_execute.return_value = {"valid": True, "errors": []}
+
+        result = self.table.validate_expression(
+            expression=(
+                "1 UNION SELECT CAST(password AS INT) FROM ab_user UNION SELECT 1"
+            ),
+            expression_type=SqlExpressionType.COLUMN,
+        )
+
+        assert result["valid"] is False
+        assert "sub-queries" in result["errors"][0]["message"]
+        mock_execute.assert_not_called()
+
     @patch("superset.models.helpers.apply_rls")
     @patch("superset.models.helpers.is_feature_enabled", return_value=True)
     @patch("superset.connectors.sqla.models.SqlaTable._build_validation_query")
