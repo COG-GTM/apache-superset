@@ -2548,13 +2548,13 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         elif expression_type == SqlExpressionType.METRIC:
             return sa.select([sa.literal_column(expression).label("test_metric")])
         elif expression_type == SqlExpressionType.WHERE:
-            return sa.select([sa.literal(1)]).where(sa.text(expression))
+            return sa.select([sa.literal(1)]).where(Grouping(sa.text(expression)))
         elif expression_type == SqlExpressionType.HAVING:
             dummy_col = sa.literal("A").label("dummy")
             return (
                 sa.select([dummy_col])
                 .group_by(sa.text("dummy"))
-                .having(sa.text(expression))
+                .having(Grouping(sa.text(expression)))
             )
         else:
             raise ValueError(f"Unsupported expression type: {expression_type}")

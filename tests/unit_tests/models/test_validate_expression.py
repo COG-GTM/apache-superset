@@ -19,7 +19,10 @@
 
 from unittest.mock import MagicMock, patch
 
+import sqlalchemy as sa
+
 from superset.connectors.sqla.models import SqlaTable
+from superset.sql.parse import RLSMethod, Table
 from superset.utils.core import SqlExpressionType
 
 
@@ -185,13 +188,25 @@ class TestValidateExpression:
 
     @patch("superset.models.helpers.apply_rls")
     @patch("superset.models.helpers.is_feature_enabled", return_value=True)
+    @patch("superset.connectors.sqla.models.SqlaTable._build_validation_query")
     @patch("superset.connectors.sqla.models.SqlaTable._execute_validation_query")
     def test_validate_expression_applies_rls_to_allowed_subquery(
-        self, mock_execute, mock_feature_enabled, mock_apply_rls
+        self, mock_execute, mock_build, mock_feature_enabled, mock_apply_rls
     ):
         """Allowed sub-queries get RLS predicates applied before execution"""
         mock_execute.return_value = {"valid": True, "errors": []}
-        mock_apply_rls.return_value = False
+
+        def add_rls(database, catalog, schema, statement):
+            predicate = statement.parse_predicate("tenant_id = 42")
+            statement.apply_rls(
+                catalog,
+                schema,
+                {Table("other_table", schema): [predicate]},
+                RLSMethod.AS_PREDICATE,
+            )
+            return True
+
+        mock_apply_rls.side_effect = add_rls
 
         result = self.table.validate_expression(
             expression="id IN (SELECT id FROM other_table)",
@@ -200,7 +215,19 @@ class TestValidateExpression:
 
         assert result["valid"] is True
         mock_apply_rls.assert_called_once()
+        validated_expression = mock_build.call_args[0][0]
+        assert "tenant_id = 42" in validated_expression
         mock_execute.assert_called_once()
+
+    def test_build_validation_query_groups_filter_expression(self):
+        """Guards appended to the validation query apply to every OR branch"""
+        query = self.table._build_validation_query(
+            "a = 1 OR b = 2", SqlExpressionType.WHERE
+        ).where(sa.literal(False))
+
+        sql = str(query.compile(compile_kwargs={"literal_binds": True}))
+
+        assert "(a = 1 OR b = 2) AND false" in sql
 
     @patch("superset.connectors.sqla.models.SqlaTable._execute_validation_query")
     def test_validate_expression_rejects_multiple_statements(self, mock_execute):
