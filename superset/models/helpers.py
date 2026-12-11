@@ -2576,7 +2576,9 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         if rls_filters:
             validation_query = validation_query.where(and_(*rls_filters))
 
-        with self.database.get_sqla_engine() as engine:
+        with self.database.get_sqla_engine(
+            catalog=self.catalog, schema=self.schema
+        ) as engine:
             sql = str(
                 validation_query.compile(engine, compile_kwargs={"literal_binds": True})
             )

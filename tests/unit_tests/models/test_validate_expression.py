@@ -273,3 +273,20 @@ class TestValidateExpression:
 
         assert result["valid"] is True
         mock_build.assert_called_once_with("status = 'active'", SqlExpressionType.WHERE)
+
+    def test_validate_expression_runs_in_dataset_schema(self):
+        """The validation query runs in the schema used for the RLS lookups"""
+        self.table.catalog = "test_catalog"
+        self.table.get_from_clause = MagicMock(
+            return_value=(sa.table("test_table"), None)
+        )
+        self.table.database.mutate_sql_based_on_config = lambda sql: sql
+        get_engine = self.table.database.get_sqla_engine
+        get_engine.return_value.__enter__.return_value = sa.create_engine("sqlite://")
+
+        self.table.validate_expression(
+            expression="1",
+            expression_type=SqlExpressionType.COLUMN,
+        )
+
+        get_engine.assert_called_once_with(catalog="test_catalog", schema="test_schema")
