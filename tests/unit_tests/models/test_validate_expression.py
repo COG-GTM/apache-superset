@@ -33,6 +33,7 @@ class TestValidateExpression:
         self.table.schema = "test_schema"
         self.table.catalog = None
         self.table.database = MagicMock()
+        self.table.database.backend = "postgresql"
         self.table.database.db_engine_spec = MagicMock()
         self.table.database.db_engine_spec.make_sqla_column_compatible = lambda x, _: x
         self.table.columns = []
@@ -110,7 +111,7 @@ class TestValidateExpression:
         mock_execute.side_effect = Exception("Invalid SQL syntax")
 
         result = self.table.validate_expression(
-            expression="INVALID SQL HERE",
+            expression="missing_col",
             expression_type=SqlExpressionType.COLUMN,
         )
 
@@ -167,3 +168,65 @@ class TestValidateExpression:
         )
 
         assert result["valid"] is True
+
+    @patch("superset.connectors.sqla.models.SqlaTable._execute_validation_query")
+    def test_validate_expression_rejects_subquery(self, mock_execute):
+        """Sub-queries are blocked before the expression reaches the database"""
+        mock_execute.return_value = {"valid": True, "errors": []}
+
+        result = self.table.validate_expression(
+            expression="1 = (SELECT CAST(password AS INT) FROM ab_user LIMIT 1)",
+            expression_type=SqlExpressionType.WHERE,
+        )
+
+        assert result["valid"] is False
+        assert "sub-queries" in result["errors"][0]["message"]
+        mock_execute.assert_not_called()
+
+    @patch("superset.models.helpers.apply_rls")
+    @patch("superset.models.helpers.is_feature_enabled", return_value=True)
+    @patch("superset.connectors.sqla.models.SqlaTable._execute_validation_query")
+    def test_validate_expression_applies_rls_to_allowed_subquery(
+        self, mock_execute, mock_feature_enabled, mock_apply_rls
+    ):
+        """Allowed sub-queries get RLS predicates applied before execution"""
+        mock_execute.return_value = {"valid": True, "errors": []}
+        mock_apply_rls.return_value = False
+
+        result = self.table.validate_expression(
+            expression="id IN (SELECT id FROM other_table)",
+            expression_type=SqlExpressionType.WHERE,
+        )
+
+        assert result["valid"] is True
+        mock_apply_rls.assert_called_once()
+        mock_execute.assert_called_once()
+
+    @patch("superset.connectors.sqla.models.SqlaTable._execute_validation_query")
+    def test_validate_expression_rejects_multiple_statements(self, mock_execute):
+        """Stacked statements are rejected before the expression is executed"""
+        mock_execute.return_value = {"valid": True, "errors": []}
+
+        result = self.table.validate_expression(
+            expression="1 = 1; DROP TABLE test_table",
+            expression_type=SqlExpressionType.WHERE,
+        )
+
+        assert result["valid"] is False
+        mock_execute.assert_not_called()
+
+    @patch("superset.connectors.sqla.models.SqlaTable._build_validation_query")
+    @patch("superset.connectors.sqla.models.SqlaTable._execute_validation_query")
+    def test_validate_expression_sanitizes_before_building_query(
+        self, mock_execute, mock_build
+    ):
+        """Comments are stripped from the expression embedded in the query"""
+        mock_execute.return_value = {"valid": True, "errors": []}
+
+        result = self.table.validate_expression(
+            expression="status = 'active' -- ) OR 1 = 1",
+            expression_type=SqlExpressionType.WHERE,
+        )
+
+        assert result["valid"] is True
+        mock_build.assert_called_once_with("status = 'active'", SqlExpressionType.WHERE)

@@ -2501,9 +2501,18 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         from superset.sql_validators.base import SQLValidationAnnotation
 
         try:
-            # Process template
+            # Apply the same template, subquery/RLS and sanitization guards as the
+            # adhoc expression path before the expression reaches the database
             tp = self.get_template_processor()
-            processed_expression = self._process_expression_template(expression, tp)
+            processed_expression = self._process_select_expression(
+                expression=expression,
+                database_id=self.database_id,
+                engine=self.database.backend,
+                schema=self.schema,
+                template_processor=tp,
+            )
+            if not processed_expression:
+                raise ValueError("Expression is empty")
 
             # Build validation query
             tbl, cte = self.get_from_clause(tp)
@@ -2529,17 +2538,6 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                     ).to_dict()
                 ],
             )
-
-    def _process_expression_template(
-        self, expression: str, tp: Optional[BaseTemplateProcessor]
-    ) -> str:
-        """Process expression through template processor. Raises on error."""
-        if not tp:
-            return expression
-
-        if hasattr(tp, "process_template"):
-            return tp.process_template(expression)
-        return expression
 
     def _build_validation_query(
         self, expression: str, expression_type: SqlExpressionType
