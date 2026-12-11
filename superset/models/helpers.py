@@ -2501,9 +2501,18 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         from superset.sql_validators.base import SQLValidationAnnotation
 
         try:
-            # Process template
+            # Apply the same template, subquery/RLS and sanitization guards as the
+            # adhoc expression path before the expression reaches the database
             tp = self.get_template_processor()
-            processed_expression = self._process_expression_template(expression, tp)
+            processed_expression = self._process_select_expression(
+                expression=expression,
+                database_id=self.database_id,
+                engine=self.database.backend,
+                schema=self.schema,
+                template_processor=tp,
+            )
+            if not processed_expression:
+                raise ValueError("Expression is empty")
 
             # Build validation query
             tbl, cte = self.get_from_clause(tp)
@@ -2530,17 +2539,6 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 ],
             )
 
-    def _process_expression_template(
-        self, expression: str, tp: Optional[BaseTemplateProcessor]
-    ) -> str:
-        """Process expression through template processor. Raises on error."""
-        if not tp:
-            return expression
-
-        if hasattr(tp, "process_template"):
-            return tp.process_template(expression)
-        return expression
-
     def _build_validation_query(
         self, expression: str, expression_type: SqlExpressionType
     ) -> Select:
@@ -2550,13 +2548,13 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         elif expression_type == SqlExpressionType.METRIC:
             return sa.select([sa.literal_column(expression).label("test_metric")])
         elif expression_type == SqlExpressionType.WHERE:
-            return sa.select([sa.literal(1)]).where(sa.text(expression))
+            return sa.select([sa.literal(1)]).where(Grouping(sa.text(expression)))
         elif expression_type == SqlExpressionType.HAVING:
             dummy_col = sa.literal("A").label("dummy")
             return (
                 sa.select([dummy_col])
                 .group_by(sa.text("dummy"))
-                .having(sa.text(expression))
+                .having(Grouping(sa.text(expression)))
             )
         else:
             raise ValueError(f"Unsupported expression type: {expression_type}")
@@ -2578,7 +2576,9 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         if rls_filters:
             validation_query = validation_query.where(and_(*rls_filters))
 
-        with self.database.get_sqla_engine() as engine:
+        with self.database.get_sqla_engine(
+            catalog=self.catalog, schema=self.schema
+        ) as engine:
             sql = str(
                 validation_query.compile(engine, compile_kwargs={"literal_binds": True})
             )
